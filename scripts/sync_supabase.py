@@ -140,10 +140,10 @@ def sync_file(filepath):
     if os.path.exists(filepath):
         rows = parse_file(filepath)
         ins_url = f"{SUPABASE_URL}/rest/v1/ministry_readings"
-        for i in range(0, len(rows), 100):
-            batch = rows[i:i + 100]
+        for i in range(0, len(rows), 25):
+            batch = rows[i:i + 25]
             post_with_retry(ins_url, batch, filename)
-            time.sleep(0.15)
+            time.sleep(0.1)
         print(f"Uploaded {len(rows)} chunks for {filename}.")
 
 if __name__ == "__main__":
