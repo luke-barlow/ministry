@@ -16,15 +16,19 @@ HEADERS = {
 }
 
 def clean_text(text):
+    # Strip HTML tags like <li>, </li>, <sup>
+    text = re.sub(r"<[^>]+>", "", text)
+    # Remove null bytes and control characters
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
+    # Replace ~ and ¬ with standard possessive apostrophe and remove italics asterisks
     text = text.replace("~", "'").replace("¬", "'").replace("*", "")
     return re.sub(r"\s+", " ", text).strip()
 
 def is_article_title(line):
-    line_clean = line.strip()
+    line_clean = re.sub(r"<[^>]+>", "", line).strip()
     if len(line_clean) < 3 or line_clean in ("PREFATORY NOTE", "*NOTE*"):
         return False
-    if line_clean.startswith(("{", "$", "|", "@", "¦", "<sup>")) or line_clean.endswith(","):
+    if line_clean.startswith(("{", "$", "|", "@", "¦")) or line_clean.endswith(","):
         return False
     letters_and_dots = [c for c in line_clean if c.isalpha() or c == "."]
     if not letters_and_dots:
@@ -168,7 +172,6 @@ def sync_file(filepath):
 if __name__ == "__main__":
     if "--all" in sys.argv:
         existing = get_existing_files()
-        existing.discard("fer7.txt")
         print(f"Skipping {len(existing)} already-synced files...")
         target_dir = "upstream_repo"
         for root, _, files in os.walk(target_dir):
