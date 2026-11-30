@@ -128,7 +128,7 @@ def sync_file(filepath):
         print(f"Uploaded {len(rows)} chunks for {filename}.")
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv == "--all":
+    if "--all" in sys.argv:
         target_dir = "upstream_repo/dev/text/ministry"
         for root, _, files in os.walk(target_dir):
             for f in sorted(files):
