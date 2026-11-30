@@ -13,14 +13,16 @@ on:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    env:
+      REPO_OWNER: gtcraig
+      REPO_NAME: ministry
     steps:
       - name: Checkout your scripts repo
         uses: actions/checkout@v5
 
-      - name: Clone gtcraig/ministry directly
+      - name: Clone upstream ministry repo
         run: |
-          REPO_URL="https://github.com"
-          git clone --depth 2 "$REPO_URL" upstream_repo
+          git clone --depth 2 "https://github.com{REPO_OWNER}/${REPO_NAME}.git" upstream_repo
 
       - name: Set up Python
         uses: actions/setup-python@v6
