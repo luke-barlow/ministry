@@ -48,3 +48,4 @@ jobs:
               echo "No ministry text files changed in latest commit."
             fi
           fi
+ 
