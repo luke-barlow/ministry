@@ -125,6 +125,25 @@ def post_with_retry(url, batch, filename):
         time.sleep(2 * (attempt + 1))
     resp.raise_for_status()
 
+def get_existing_files():
+    existing = set()
+    offset = 0
+    page_size = 1000
+    while True:
+        url = f"{SUPABASE_URL}/rest/v1/ministry_readings?select=file_name&order=id.asc&limit={page_size}&offset={offset}"
+        r = requests.get(url, headers=HEADERS, timeout=30)
+        if not r.ok:
+            break
+        data = r.json()
+        if not data:
+            break
+        for row in data:
+            existing.add(row["file_name"])
+        if len(data) < page_size:
+            break
+        offset += page_size
+    return existing
+
 def sync_file(filepath):
     filename = os.path.basename(filepath)
     print(f"Syncing {filename}...")
@@ -148,12 +167,15 @@ def sync_file(filepath):
 
 if __name__ == "__main__":
     if "--all" in sys.argv:
+        existing = get_existing_files()
+        existing.discard("fer7.txt")
+        print(f"Skipping {len(existing)} already-synced files...")
         target_dir = "upstream_repo"
         for root, _, files in os.walk(target_dir):
             if "dev/text/ministry" not in root.replace("\\", "/"):
                 continue
             for f in sorted(files):
-                if f.endswith(".txt"):
+                if f.endswith(".txt") and f not in existing:
                     sync_file(os.path.join(root, f))
     else:
         for f in sys.argv[1:]:
