@@ -3,8 +3,10 @@ import sys
 import re
 import requests
 
-SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
-SUPABASE_KEY = os.environ["SUPABASE_SERVICE_KEY"]
+PROJECT_ID = os.environ["SUPABASE_PROJECT_ID"].strip()
+SUPABASE_URL = f"https://{PROJECT_ID}.supabase.co"
+SUPABASE_KEY = os.environ["SUPABASE_SERVICE_KEY"].strip()
+
 HEADERS = {
     "apikey": SUPABASE_KEY,
     "Authorization": f"Bearer {SUPABASE_KEY}",
@@ -129,7 +131,7 @@ def sync_file(filepath):
 
 if __name__ == "__main__":
     if "--all" in sys.argv:
-        target_dir = "upstream_repo/dev/text/ministry"
+        target_dir = "upstream_repo"
         for root, _, files in os.walk(target_dir):
             for f in sorted(files):
                 if f.endswith(".txt"):
