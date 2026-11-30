@@ -13,16 +13,14 @@ on:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    env:
-      REPO_OWNER: gtcraig
-      REPO_NAME: ministry
     steps:
       - name: Checkout your scripts repo
         uses: actions/checkout@v5
 
       - name: Clone upstream ministry repo
-        run: |
-          git clone --depth 2 "https://github.com{REPO_OWNER}/${REPO_NAME}.git" upstream_repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh repo clone gtcraig/ministry upstream_repo -- --depth 2
 
       - name: Set up Python
         uses: actions/setup-python@v6
