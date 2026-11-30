@@ -1,6 +1,7 @@
 import os
 import sys
 import re
+import time
 import requests
 
 PROJECT_ID = os.environ["SUPABASE_PROJECT_ID"].strip()
@@ -15,6 +16,7 @@ HEADERS = {
 }
 
 def clean_text(text):
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
     text = text.replace("~", "'").replace("¬", "'").replace("*", "")
     return re.sub(r"\s+", " ", text).strip()
 
@@ -53,7 +55,7 @@ def parse_file(filepath):
             buffer_text.clear()
             return
 
-        chunk_size = 1200
+        chunk_size = 1500
         for i in range(0, len(full_text), chunk_size):
             chunk = full_text[i:i + chunk_size]
             chunk_refs = re.findall(r"@([1-3]?\s?[A-Za-z]+\s+\d+(?::[\d,\-]+)?)", chunk)
@@ -114,29 +116,47 @@ def parse_file(filepath):
     flush_buffer()
     return rows
 
+def post_with_retry(url, batch, filename):
+    for attempt in range(4):
+        resp = requests.post(url, headers=HEADERS, json=batch, timeout=30)
+        if resp.ok:
+            return
+        print(f"Retry {attempt + 1} on {filename} ({resp.status_code}): {resp.text[:150]}")
+        time.sleep(2 * (attempt + 1))
+    resp.raise_for_status()
+
 def sync_file(filepath):
     filename = os.path.basename(filepath)
     print(f"Syncing {filename}...")
 
     del_url = f"{SUPABASE_URL}/rest/v1/ministry_readings?file_name=eq.{filename}"
-    requests.delete(del_url, headers=HEADERS).raise_for_status()
+    for attempt in range(3):
+        r = requests.delete(del_url, headers=HEADERS, timeout=30)
+        if r.ok:
+            break
+        time.sleep(2)
+    r.raise_for_status()
 
     if os.path.exists(filepath):
         rows = parse_file(filepath)
         ins_url = f"{SUPABASE_URL}/rest/v1/ministry_readings"
-        for i in range(0, len(rows), 500):
-            batch = rows[i:i + 500]
-            requests.post(ins_url, headers=HEADERS, json=batch).raise_for_status()
+        # Batch size of 100 prevents 500 timeouts on Supabase free tier
+        for i in range(0, len(rows), 100):
+            batch = rows[i:i + 100]
+            post_with_retry(ins_url, batch, filename)
+            time.sleep(0.15)
         print(f"Uploaded {len(rows)} chunks for {filename}.")
 
 if __name__ == "__main__":
     if "--all" in sys.argv:
         target_dir = "upstream_repo"
         for root, _, files in os.walk(target_dir):
+            if "dev/text/ministry" not in root.replace("\\", "/"):
+                continue
             for f in sorted(files):
                 if f.endswith(".txt"):
                     sync_file(os.path.join(root, f))
     else:
         for f in sys.argv[1:]:
-            if f.endswith(".txt"):
+            if f.endswith(".txt") and "dev/text/ministry" in f.replace("\\", "/"):
                 sync_file(f)
