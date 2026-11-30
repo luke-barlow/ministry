@@ -32,14 +32,14 @@ jobs:
 
       - name: Sync files to Supabase
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: |
           if [ "${{ github.event.inputs.full_sync }}" == "true" ]; then
             python scripts/sync_supabase.py --all
           else
             cd upstream_repo
-            CHANGED=$(git diff --name-only HEAD~1 HEAD -- 'dev/text/ministry/*.txt' || true)
+            CHANGED=$(git diff --name-only HEAD~1 HEAD -- '*.txt' || true)
             cd ..
             if [ -n "$CHANGED" ]; then
               echo "Changed files: $CHANGED"
