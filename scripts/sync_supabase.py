@@ -24,7 +24,7 @@ def is_article_title(line):
     line_clean = line.strip()
     if len(line_clean) < 3 or line_clean in ("PREFATORY NOTE", "*NOTE*"):
         return False
-    if line_clean.startswith(("{", "$", "|", "@", "¦", "<sup>")):
+    if line_clean.startswith(("{", "$", "|", "@", "¦", "<sup>")) or line_clean.endswith(","):
         return False
     letters_and_dots = [c for c in line_clean if c.isalpha() or c == "."]
     if not letters_and_dots:
@@ -95,12 +95,11 @@ def parse_file(filepath):
                 i += 1
         elif line.startswith(("¦", "<sup>")):
             i += 1
-              elif is_article_title(line):
+        elif is_article_title(line):
             flush_buffer()
             article_title = clean_text(line)
             buffer_start_page = current_page
             scriptures_read = ""
-            # Only treat the next line as Scriptures Read if it actually starts with '@'
             if i + 1 < len(lines) and lines[i + 1].strip().startswith("@"):
                 refs = [clean_text(r).lstrip("@") for r in lines[i + 1].split(";") if r.strip()]
                 scriptures_read = ", ".join(refs)
@@ -141,7 +140,6 @@ def sync_file(filepath):
     if os.path.exists(filepath):
         rows = parse_file(filepath)
         ins_url = f"{SUPABASE_URL}/rest/v1/ministry_readings"
-        # Batch size of 100 prevents 500 timeouts on Supabase free tier
         for i in range(0, len(rows), 100):
             batch = rows[i:i + 100]
             post_with_retry(ins_url, batch, filename)
