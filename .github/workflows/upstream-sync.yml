@@ -18,7 +18,9 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Clone gtcraig/ministry directly
-        run: git clone --depth 2 https://github.com upstream_repo
+        run: |
+          REPO_URL="https://github.com"
+          git clone --depth 2 "$REPO_URL" upstream_repo
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -48,4 +50,3 @@ jobs:
               echo "No ministry text files changed in latest commit."
             fi
           fi
- 
