@@ -95,12 +95,13 @@ def parse_file(filepath):
                 i += 1
         elif line.startswith(("¦", "<sup>")):
             i += 1
-        elif is_article_title(line):
+              elif is_article_title(line):
             flush_buffer()
             article_title = clean_text(line)
             buffer_start_page = current_page
             scriptures_read = ""
-            if i + 1 < len(lines) and ("@" in lines[i + 1] or ";" in lines[i + 1]):
+            # Only treat the next line as Scriptures Read if it actually starts with '@'
+            if i + 1 < len(lines) and lines[i + 1].strip().startswith("@"):
                 refs = [clean_text(r).lstrip("@") for r in lines[i + 1].split(";") if r.strip()]
                 scriptures_read = ", ".join(refs)
                 i += 2
