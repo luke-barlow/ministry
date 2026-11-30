@@ -3,7 +3,7 @@ import sys
 import re
 import requests
 
-SUPABASE_URL = os.environ["SUPABASE_URL"]
+SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
 SUPABASE_KEY = os.environ["SUPABASE_SERVICE_KEY"]
 HEADERS = {
     "apikey": SUPABASE_KEY,
@@ -116,11 +116,9 @@ def sync_file(filepath):
     filename = os.path.basename(filepath)
     print(f"Syncing {filename}...")
 
-    # Delete existing rows for this file
     del_url = f"{SUPABASE_URL}/rest/v1/ministry_readings?file_name=eq.{filename}"
     requests.delete(del_url, headers=HEADERS).raise_for_status()
 
-    # If file exists, parse & insert in batches of 500
     if os.path.exists(filepath):
         rows = parse_file(filepath)
         ins_url = f"{SUPABASE_URL}/rest/v1/ministry_readings"
@@ -130,13 +128,13 @@ def sync_file(filepath):
         print(f"Uploaded {len(rows)} chunks for {filename}.")
 
 if __name__ == "__main__":
-    # Run with '--all' for initial load, or pass specific file paths for incremental updates
-    if len(sys.argv) > 1 and sys.argv[1] == "--all":
-        for root, _, files in os.walk("dev/text/ministry"):
+    if len(sys.argv) > 1 and sys.argv == "--all":
+        target_dir = "upstream_repo/dev/text/ministry"
+        for root, _, files in os.walk(target_dir):
             for f in sorted(files):
                 if f.endswith(".txt"):
                     sync_file(os.path.join(root, f))
     else:
         for f in sys.argv[1:]:
-            if f.endswith(".txt") and "dev/text/ministry" in f:
+            if f.endswith(".txt"):
                 sync_file(f)
