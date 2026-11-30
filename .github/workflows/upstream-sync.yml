@@ -10,32 +10,15 @@ on:
         required: true
         default: 'false'
 
-permissions:
-  contents: write
-
 jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout forked repo
+      - name: Checkout your scripts repo
         uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
 
-      - name: Pull upstream changes from gtcraig/ministry
-        id: pull-upstream
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@://github.com"
-          BEFORE_SHA=$(git rev-parse HEAD)
-          git remote add upstream https://github.com || git remote set-url upstream https://github.com
-          git fetch upstream
-          UPSTREAM_BRANCH=$(git remote show upstream | awk '/HEAD branch/ {print $NF}')
-          git merge upstream/$UPSTREAM_BRANCH --allow-unrelated-histories -X theirs --no-edit
-          git push origin HEAD || echo "Push skipped (check repo workflow write permissions)"
-          AFTER_SHA=$(git rev-parse HEAD)
-          echo "before=$BEFORE_SHA" >> $GITHUB_OUTPUT
-          echo "after=$AFTER_SHA" >> $GITHUB_OUTPUT
+      - name: Clone gtcraig/ministry directly
+        run: git clone --depth 2 https://github.com upstream_repo
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -45,7 +28,7 @@ jobs:
       - name: Install dependencies
         run: pip install requests
 
-      - name: Sync all or changed files to Supabase
+      - name: Sync files to Supabase
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
@@ -53,11 +36,15 @@ jobs:
           if [ "${{ github.event.inputs.full_sync }}" == "true" ]; then
             python scripts/sync_supabase.py --all
           else
-            CHANGED=$(git diff --name-only ${{ steps.pull-upstream.outputs.before }} ${{ steps.pull-upstream.outputs.after }} -- 'dev/text/ministry/*.txt')
+            cd upstream_repo
+            CHANGED=$(git diff --name-only HEAD~1 HEAD -- 'dev/text/ministry/*.txt' || true)
+            cd ..
             if [ -n "$CHANGED" ]; then
               echo "Changed files: $CHANGED"
-              python scripts/sync_supabase.py $CHANGED
+              for f in $CHANGED; do
+                python scripts/sync_supabase.py "upstream_repo/$f"
+              done
             else
-              echo "No ministry text files changed."
+              echo "No ministry text files changed in latest commit."
             fi
           fi
