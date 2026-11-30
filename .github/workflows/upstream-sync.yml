@@ -1,0 +1,64 @@
+name: Sync Upstream Ministry Repo to Supabase
+
+on:
+  schedule:
+    - cron: '0 3 * * *' # Runs automatically every night at 3:00 AM UTC
+  workflow_dispatch:
+    inputs:
+      full_sync:
+        description: 'Run full initial sync of all files? (true/false)'
+        required: true
+        default: 'false'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout forked repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Pull upstream changes from gtcraig/ministry
+        id: pull-upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@://github.com"
+          BEFORE_SHA=$(git rev-parse HEAD)
+          git remote add upstream https://github.com
+          git fetch upstream
+          # Detect default branch of upstream (master or main)
+          UPSTREAM_BRANCH=$(git remote show upstream | awk '/HEAD branch/ {print $NF}')
+          git merge upstream/$UPSTREAM_BRANCH --no-edit
+          git push origin HEAD
+          AFTER_SHA=$(git rev-parse HEAD)
+          echo "before=$BEFORE_SHA" >> $GITHUB_OUTPUT
+          echo "after=$AFTER_SHA" >> $GITHUB_OUTPUT
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Sync all or changed files to Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          if [ "${{ github.event.inputs.full_sync }}" == "true" ]; then
+            python scripts/sync_supabase.py --all
+          else
+            CHANGED=$(git diff --name-only ${{ steps.pull-upstream.outputs.before }} ${{ steps.pull-upstream.outputs.after }} -- 'dev/text/ministry/*.txt')
+            if [ -n "$CHANGED" ]; then
+              echo "Changed files: $CHANGED"
+              python scripts/sync_supabase.py $CHANGED
+            else
+              echo "No ministry text files changed."
+            fi
+          fi
