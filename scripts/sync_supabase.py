@@ -55,7 +55,7 @@ def parse_file(filepath):
             buffer_text.clear()
             return
 
-        chunk_size = 1500
+        chunk_size = 2500
         for i in range(0, len(full_text), chunk_size):
             chunk = full_text[i:i + chunk_size]
             chunk_refs = re.findall(r"@([1-3]?\s?[A-Za-z]+\s+\d+(?::[\d,\-]+)?)", chunk)
