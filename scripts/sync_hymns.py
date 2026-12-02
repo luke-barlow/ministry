@@ -1,6 +1,6 @@
 import os
 import sys
-import re
+import json
 import time
 import requests
 
@@ -15,130 +15,133 @@ HEADERS = {
     "Prefer": "return=minimal"
 }
 
-def clean_line(text):
-    text = re.sub(r"<[^>]+>", "", text)
-    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
-    return text.replace("~", "'").replace("¬", "'").replace("*", "").strip()
+LANG_NAMES = {
+    "":    "English (1962/1973)",
+    "_de": "German (Deutsch)",
+    "_it": "Italian (Italiano)",
+    "_fr": "French (Français)",
+    "_es": "Spanish (Español)",
+    "_nl": "Dutch (Nederlands)",
+    "_sv": "Swedish (Svenska)"
+}
 
-def parse_hymn_file(filepath):
-    filename = os.path.basename(filepath)
+def safe_int(val):
+    try:
+        return int(str(val).strip())
+    except Exception:
+        return 999999
+
+def parse_hymns_json(filepath):
     with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
-        lines = [l.rstrip("\r\n") for l in f]
+        root_data = json.load(f)
 
-    hymnbook = filename.replace(".txt", "").upper()
-    rows = []
+    tables = {}
+    for entry in root_data:
+        if isinstance(entry, dict) and entry.get("type") == "table":
+            tables[entry["name"]] = entry.get("data", [])
 
-    current_num = None
-    current_author = ""
-    current_meter = ""
-    stanza_lines = []
+    # 1. Build author_id -> fullname lookup
+    authors_map = {}
+    for row in tables.get("authors", []):
+        aid = str(row.get("id", "")).strip()
+        name = (row.get("fullname") or "").strip()
+        if aid and name and name.lower() not in ("unknown", "anonymous"):
+            authors_map[aid] = name
+        elif aid and name:
+            authors_map[aid] = name
 
-    def flush_hymn():
-        if current_num is None and not stanza_lines:
-            return
-        raw_lyrics = "\n".join(stanza_lines).strip()
-        raw_lyrics = re.sub(r"\n{3,}", "\n\n", raw_lyrics)
-        if not raw_lyrics:
-            return
-        first_line = ""
-        for ln in stanza_lines:
-            stripped = re.sub(r"^\d+[\.\)]\s*", "", ln).strip()
-            if stripped:
-                first_line = stripped
-                break
+    all_rows = []
 
-        rows.append({
-            "file_name": filename,
-            "hymnbook": hymnbook,
-            "hymn_number": current_num or "",
-            "first_line": first_line,
-            "author": current_author,
-            "meter": current_meter,
-            "lyrics": raw_lyrics
-        })
-
-    for line in lines:
-        s = line.strip()
-        if s.startswith("{#") and s.endswith("}"):
-            hymnbook = clean_line(s[2:-1]) or hymnbook
+    # 2. Find every hymn_line* table (hymn_line, hymn_line_de, hymn_line_it, etc.)
+    for tname, line_rows in tables.items():
+        if not tname.startswith("hymn_line"):
             continue
-        if s.startswith(("¦", "<sup>", "$", "|")):
-            continue
+        suffix = tname[len("hymn_line"):]  # "", "_de", "_it", etc.
+        book_label = LANG_NAMES.get(suffix, f"Hymns ({suffix.lstrip('_').upper()})")
+        meta_table = tables.get(f"hymn{suffix}", tables.get("hymn", []))
 
-        m_num = re.match(r"^(?:\{(\d+[a-z]?)\}|#(\d+[a-z]?)|(\d+[a-z]?)\.?)$", s, re.IGNORECASE)
-        if m_num:
-            flush_hymn()
-            current_num = m_num.group(1) or m_num.group(2) or m_num.group(3)
-            current_author = ""
-            current_meter = ""
-            stanza_lines = []
-            continue
+        # Map hymn_no -> {meter, author}
+        meta_map = {}
+        for m in meta_table:
+            hno = str(m.get("hymn_no", "")).strip()
+            aid = str(m.get("author_id", "")).strip()
+            meta_map[hno] = {
+                "meter": (m.get("meter") or "").strip(),
+                "author": authors_map.get(aid, "")
+            }
 
-        if s.startswith("@"):
-            current_author = clean_line(s.lstrip("@"))
-            continue
-        if re.match(r"^[\d\.\s]+(?:D\.?|Trochaic|Iambic|C\.M\.|L\.M\.|S\.M\.)$", s, re.IGNORECASE):
-            current_meter = clean_line(s)
-            continue
+        # Group lines by hymn_no -> vers_no -> [(line_no, line_text)]
+        grouped = {}
+        for lr in line_rows:
+            hno = str(lr.get("hymn_no", "")).strip()
+            vno = safe_int(lr.get("vers_no", 1))
+            lno = safe_int(lr.get("line_no", 1))
+            txt = (lr.get("line_text") or "").strip()
+            if not hno or not txt:
+                continue
+            grouped.setdefault(hno, {}).setdefault(vno, []).append((lno, txt))
 
-        if s == "":
-            if stanza_lines and stanza_lines[-1] != "":
-                stanza_lines.append("")
-        else:
-            stanza_lines.append(clean_line(s))
+        # Assemble sorted stanzas for each hymn
+        for hno in sorted(grouped.keys(), key=safe_int):
+            verses_dict = grouped[hno]
+            stanzas = []
+            first_line = ""
+            for vno in sorted(verses_dict.keys()):
+                sorted_lines = [t for _, t in sorted(verses_dict[vno], key=lambda x: x[0])]
+                if not first_line and sorted_lines:
+                    first_line = sorted_lines[0]
+                stanzas.append("\n".join(sorted_lines))
 
-    flush_hymn()
-    return rows
+            lyrics = "\n\n".join(stanzas).strip()
+            if not lyrics:
+                continue
 
-def post_with_retry(url, batch, filename):
+            meta = meta_map.get(hno, {})
+            all_rows.append({
+                "file_name": f"hymns{suffix}.json",
+                "hymnbook": book_label,
+                "hymn_number": hno,
+                "first_line": first_line,
+                "author": meta.get("author", ""),
+                "meter": meta.get("meter", ""),
+                "lyrics": lyrics
+            })
+
+    return all_rows
+
+def post_with_retry(url, batch):
     for attempt in range(4):
         resp = requests.post(url, headers=HEADERS, json=batch, timeout=30)
         if resp.ok:
             return
-        print(f"Retry {attempt + 1} on {filename} ({resp.status_code}): {resp.text[:150]}")
+        print(f"Retry {attempt + 1} ({resp.status_code}): {resp.text[:150]}")
         time.sleep(2 * (attempt + 1))
     resp.raise_for_status()
 
-def sync_hymn_file(filepath):
-    filename = os.path.basename(filepath)
-    print(f"Syncing hymn file {filename}...")
+def sync_all_hymns():
+    target_path = os.path.join("upstream_repo", "dev", "text", "hymns", "hymns.json")
+    if not os.path.exists(target_path):
+        # Fallback search if path differs
+        for root, _, files in os.walk("upstream_repo"):
+            if "hymns.json" in files:
+                target_path = os.path.join(root, "hymns.json")
+                break
 
-    del_url = f"{SUPABASE_URL}/rest/v1/hymns?file_name=eq.{filename}"
-    for attempt in range(3):
-        r = requests.delete(del_url, headers=HEADERS, timeout=30)
-        if r.ok:
-            break
-        time.sleep(2)
-    r.raise_for_status()
+    print(f"Parsing {target_path}...")
+    rows = parse_hymns_json(target_path)
+    print(f"Parsed {len(rows)} hymns across all languages. Clearing old rows...")
 
-    if os.path.exists(filepath):
-        rows = parse_hymn_file(filepath)
-        if not rows:
-            print(f"No hymns parsed from {filename}.")
-            return
+    # Clear existing hymns table rows cleanly
+    del_url = f"{SUPABASE_URL}/rest/v1/hymns?id=gt.0"
+    requests.delete(del_url, headers=HEADERS, timeout=30).raise_for_status()
 
-        ins_url = f"{SUPABASE_URL}/rest/v1/hymns"
-        for i in range(0, len(rows), 50):
-            batch = rows[i:i + 50]
-            post_with_retry(ins_url, batch, filename)
-            time.sleep(0.1)
+    ins_url = f"{SUPABASE_URL}/rest/v1/hymns"
+    for i in range(0, len(rows), 50):
+        batch = rows[i:i + 50]
+        post_with_retry(ins_url, batch)
+        time.sleep(0.1)
 
-        print(f"Uploaded {len(rows)} hymns from {filename}.")
+    print(f"Successfully uploaded {len(rows)} hymns to Supabase!")
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        for f in sys.argv[1:]:
-            if f.endswith(".txt") and "/hymn" in f.replace("\\", "/").lower():
-                sync_hymn_file(f)
-    else:
-        target_dir = "upstream_repo"
-        found = 0
-        for root, _, files in os.walk(target_dir):
-            norm_root = root.replace("\\", "/").lower()
-            if "/hymn" not in norm_root:
-                continue
-            for f in sorted(files):
-                if f.endswith(".txt"):
-                    found += 1
-                    sync_hymn_file(os.path.join(root, f))
-        print(f"Finished syncing {found} hymn files.")
+    sync_all_hymns()
