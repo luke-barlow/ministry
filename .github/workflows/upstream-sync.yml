@@ -6,9 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       full_sync:
-        description: 'Run full initial sync of all files? (true/false)'
+        description: 'Run full sync of all ministry + hymn files? (true/false)'
         required: true
         default: 'false'
+      hymns_only:
+        description: 'Sync ONLY hymn files right now? (true/false)'
+        required: true
+        default: 'true'
 
 jobs:
   sync:
@@ -35,8 +39,11 @@ jobs:
           SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: |
-          if [ "${{ github.event.inputs.full_sync }}" == "true" ]; then
+          if [ "${{ github.event.inputs.hymns_only }}" == "true" ]; then
+            python scripts/sync_hymns.py
+          elif [ "${{ github.event.inputs.full_sync }}" == "true" ]; then
             python scripts/sync_supabase.py --all
+            python scripts/sync_hymns.py
           else
             cd upstream_repo
             CHANGED=$(git diff --name-only HEAD~1 HEAD -- '*.txt' || true)
@@ -45,8 +52,9 @@ jobs:
               echo "Changed files: $CHANGED"
               for f in $CHANGED; do
                 python scripts/sync_supabase.py "upstream_repo/$f"
+                python scripts/sync_hymns.py "upstream_repo/$f"
               done
             else
-              echo "No ministry text files changed in latest commit."
+              echo "No text files changed in latest commit."
             fi
           fi
