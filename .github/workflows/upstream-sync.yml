@@ -10,7 +10,7 @@ on:
         required: true
         default: 'false'
       hymns_only:
-        description: 'Sync ONLY hymn files right now? (true/false)'
+        description: 'Sync ONLY hymns.json right now? (true/false)'
         required: true
         default: 'true'
 
@@ -46,15 +46,17 @@ jobs:
             python scripts/sync_hymns.py
           else
             cd upstream_repo
-            CHANGED=$(git diff --name-only HEAD~1 HEAD -- '*.txt' || true)
+            CHANGED_TXT=$(git diff --name-only HEAD~1 HEAD -- '*.txt' || true)
+            CHANGED_JSON=$(git diff --name-only HEAD~1 HEAD -- '*hymns.json' || true)
             cd ..
-            if [ -n "$CHANGED" ]; then
-              echo "Changed files: $CHANGED"
-              for f in $CHANGED; do
+            if [ -n "$CHANGED_TXT" ]; then
+              echo "Changed ministry files: $CHANGED_TXT"
+              for f in $CHANGED_TXT; do
                 python scripts/sync_supabase.py "upstream_repo/$f"
-                python scripts/sync_hymns.py "upstream_repo/$f"
               done
-            else
-              echo "No text files changed in latest commit."
+            fi
+            if [ -n "$CHANGED_JSON" ]; then
+              echo "Hymns JSON changed — syncing hymns..."
+              python scripts/sync_hymns.py
             fi
           fi
