@@ -36,7 +36,6 @@ def parse_hymn_file(filepath):
     def flush_hymn():
         if current_num is None and not stanza_lines:
             return
-        # Preserve stanza breaks (\n\n) and line breaks (\n)
         raw_lyrics = "\n".join(stanza_lines).strip()
         raw_lyrics = re.sub(r"\n{3,}", "\n\n", raw_lyrics)
         if not raw_lyrics:
@@ -66,7 +65,6 @@ def parse_hymn_file(filepath):
         if s.startswith(("¦", "<sup>", "$", "|")):
             continue
 
-        # Detect hymn header markers like {102}, #102, or standalone number line
         m_num = re.match(r"^(?:\{(\d+[a-z]?)\}|#(\d+[a-z]?)|(\d+[a-z]?)\.?)$", s, re.IGNORECASE)
         if m_num:
             flush_hymn()
@@ -76,7 +74,6 @@ def parse_hymn_file(filepath):
             stanza_lines = []
             continue
 
-        # Detect meter / author lines (e.g. "8.8.8.8." or "@Author Name")
         if s.startswith("@"):
             current_author = clean_line(s.lstrip("@"))
             continue
@@ -93,36 +90,55 @@ def parse_hymn_file(filepath):
     flush_hymn()
     return rows
 
+def post_with_retry(url, batch, filename):
+    for attempt in range(4):
+        resp = requests.post(url, headers=HEADERS, json=batch, timeout=30)
+        if resp.ok:
+            return
+        print(f"Retry {attempt + 1} on {filename} ({resp.status_code}): {resp.text[:150]}")
+        time.sleep(2 * (attempt + 1))
+    resp.raise_for_status()
+
 def sync_hymn_file(filepath):
     filename = os.path.basename(filepath)
     print(f"Syncing hymn file {filename}...")
 
     del_url = f"{SUPABASE_URL}/rest/v1/hymns?file_name=eq.{filename}"
-    requests.delete(del_url, headers=HEADERS, timeout=30).raise_for_status()
+    for attempt in range(3):
+        r = requests.delete(del_url, headers=HEADERS, timeout=30)
+        if r.ok:
+            break
+        time.sleep(2)
+    r.raise_for_status()
 
-    rows = parse_hymn_file(filepath)
-    if not rows:
-        print(f"No hymns parsed from {filename}.")
-        return
+    if os.path.exists(filepath):
+        rows = parse_hymn_file(filepath)
+        if not rows:
+            print(f"No hymns parsed from {filename}.")
+            return
 
-    ins_url = f"{SUPABASE_URL}/rest/v1/hymns"
-    for i in range(0, len(rows), 50):
-        batch = rows[i:i + 50]
-        r = requests.post(ins_url, headers=HEADERS, json=batch, timeout=30)
-        r.raise_for_status()
-        time.sleep(0.1)
+        ins_url = f"{SUPABASE_URL}/rest/v1/hymns"
+        for i in range(0, len(rows), 50):
+            batch = rows[i:i + 50]
+            post_with_retry(ins_url, batch, filename)
+            time.sleep(0.1)
 
-    print(f"Uploaded {len(rows)} hymns from {filename}.")
+        print(f"Uploaded {len(rows)} hymns from {filename}.")
 
 if __name__ == "__main__":
-    target_dir = "upstream_repo"
-    found = 0
-    for root, _, files in os.walk(target_dir):
-        norm_root = root.replace("\\", "/").lower()
-        if "/hymn" not in norm_root:
-            continue
-        for f in sorted(files):
-            if f.endswith(".txt"):
-                found += 1
-                sync_hymn_file(os.path.join(root, f))
-    print(f"Finished syncing {found} hymn files.")
+    if len(sys.argv) > 1:
+        for f in sys.argv[1:]:
+            if f.endswith(".txt") and "/hymn" in f.replace("\\", "/").lower():
+                sync_hymn_file(f)
+    else:
+        target_dir = "upstream_repo"
+        found = 0
+        for root, _, files in os.walk(target_dir):
+            norm_root = root.replace("\\", "/").lower()
+            if "/hymn" not in norm_root:
+                continue
+            for f in sorted(files):
+                if f.endswith(".txt"):
+                    found += 1
+                    sync_hymn_file(os.path.join(root, f))
+        print(f"Finished syncing {found} hymn files.")
