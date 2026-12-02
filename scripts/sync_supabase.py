@@ -33,12 +33,12 @@ def is_article_title(line):
     upper_count = sum(1 for c in letters_and_dots if c.isupper())
     return (upper_count / len(letters_and_dots)) > 0.70
 
-def parse_file(filepath):
+def parse_file(filepath, override_volume_title=None):
     filename = os.path.basename(filepath)
     with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
         lines = [l.rstrip("\r\n") for l in f]
 
-    volume_title = filename.replace(".txt", "")
+    volume_title = override_volume_title or filename.replace(".txt", "")
     article_group = ""
     location_date = ""
     article_title = "General"
@@ -55,7 +55,6 @@ def parse_file(filepath):
             buffer_text.clear()
             return
 
-        # Keep each printed page intact (split only if a single page exceeds 4,000 chars)
         chunk_size = 4000
         for i in range(0, len(full_text), chunk_size):
             chunk = full_text[i:i + chunk_size]
@@ -78,10 +77,10 @@ def parse_file(filepath):
         line = lines[i].strip()
         if line.startswith("{#") and line.endswith("}"):
             flush_page()
-            volume_title = clean_text(line[2:-1])
+            if not override_volume_title:
+                volume_title = clean_text(line[2:-1])
             i += 1
         elif re.match(r"^\{(\d+)\}$", line):
-            # Flush previous page before advancing to the new printed page number
             flush_page()
             current_page = re.match(r"^\{(\d+)\}$", line).group(1)
             i += 1
@@ -123,9 +122,22 @@ def post_with_retry(url, batch, filename):
         time.sleep(2 * (attempt + 1))
     resp.raise_for_status()
 
+def get_existing_volume_title(filename):
+    url = f"{SUPABASE_URL}/rest/v1/ministry_readings?file_name=eq.{filename}&select=volume_title&limit=1"
+    r = requests.get(url, headers=HEADERS, timeout=20)
+    if r.ok and r.json():
+        existing_title = r.json()[0].get("volume_title", "")
+        # Only preserve if it's already an enriched title (not just the raw filename code)
+        if existing_title and existing_title.lower() != filename.replace(".txt", "").lower():
+            return existing_title
+    return None
+
 def sync_file(filepath):
     filename = os.path.basename(filepath)
     print(f"Syncing {filename}...")
+
+    # Grab the full MSE volume title before replacing the file's rows
+    preserved_title = get_existing_volume_title(filename)
 
     del_url = f"{SUPABASE_URL}/rest/v1/ministry_readings?file_name=eq.{filename}"
     for attempt in range(3):
@@ -136,13 +148,13 @@ def sync_file(filepath):
     r.raise_for_status()
 
     if os.path.exists(filepath):
-        rows = parse_file(filepath)
+        rows = parse_file(filepath, override_volume_title=preserved_title)
         ins_url = f"{SUPABASE_URL}/rest/v1/ministry_readings"
         for i in range(0, len(rows), 25):
             batch = rows[i:i + 25]
             post_with_retry(ins_url, batch, filename)
             time.sleep(0.1)
-        print(f"Uploaded {len(rows)} pages for {filename}.")
+        print(f"Uploaded {len(rows)} pages for {filename} (Title: {preserved_title or 'default'}).")
 
 if __name__ == "__main__":
     if "--all" in sys.argv:
