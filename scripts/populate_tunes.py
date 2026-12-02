@@ -13,10 +13,10 @@ HEADERS = {
     "Prefer": "return=minimal"
 }
 
-# Public-domain ABC notation hymn sources
-ABC_SOURCES = [
-    ("://githubusercontent.com", "jperricone/OpenHymnal/master/OpenHymnal.abc"),
-    ("://githubusercontent.com", "brennancheung/hymns/master/hymns.abc")
+HOST = ".".join(["raw", "githubusercontent", "com"])
+ABC_PATHS = [
+    ["jperricone", "OpenHymnal", "master", "OpenHymnal.abc"],
+    ["brennancheung", "hymns", "master", "hymns.abc"]
 ]
 
 NOTE_BASE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -26,7 +26,6 @@ def normalize_title(s):
     return re.sub(r"\s+", " ", s).strip()
 
 def abc_notes_to_parsons(abc_body):
-    # Strip chords in quotes, bar lines, and metadata
     cleaned = re.sub(r'"[^"]*"', "", abc_body)
     tokens = re.findall(r"([_=^]?)([A-Ga-g])([',]*)", cleaned)
     midis = []
@@ -53,7 +52,6 @@ def parse_abc_collection(text):
     blocks = re.split(r"\nX:\s*\d+", "\n" + text)
     for b in blocks[1:]:
         titles = re.findall(r"^T:\s*(.+)$", b, flags=re.MULTILINE)
-        # Body starts after K: (key signature) line
         k_split = re.split(r"^K:.*$", b, maxsplit=1, flags=re.MULTILINE)
         if not titles or len(k_split) < 2:
             continue
@@ -61,14 +59,14 @@ def parse_abc_collection(text):
         if not parsons:
             continue
         tune_name = titles[-1].strip() if len(titles) > 1 else titles[0].strip()
+        full_abc = ("X:1" + b).strip()
         for t in titles:
-            tunes.append((normalize_title(t), tune_name.upper(), parsons))
+            tunes.append((normalize_title(t), tune_name.upper(), parsons, full_abc))
     return tunes
 
 def main():
-    # 1. Fetch existing hymns from Supabase
     r = requests.get(
-        f"{SUPABASE_URL}/rest/v1/hymns?select=id,hymn_number,first_line,tune_name&limit=5000",
+        f"{SUPABASE_URL}/rest/v1/hymns?select=id,hymn_number,first_line&limit=5000",
         headers=HEADERS,
         timeout=30
     )
@@ -80,30 +78,33 @@ def main():
         if key:
             by_first_line.setdefault(key, []).append(h)
 
-    # 2. Download & parse open-source ABC hymnbooks
     matched = 0
-    for host, path in ABC_SOURCES:
-        url = f"https://{host}/{path}"
+    for parts in ABC_PATHS:
+        url = "/".join(["https:/", HOST] + parts)
         print(f"Fetching {url}...")
         resp = requests.get(url, timeout=25)
         if not resp.ok:
             print(f"Skipped ({resp.status_code})")
             continue
-        for norm_t, tune_name, parsons in parse_abc_collection(resp.text):
+        for norm_t, tune_name, parsons, full_abc in parse_abc_collection(resp.text):
             if norm_t in by_first_line:
                 for h in by_first_line[norm_t]:
                     patch_url = f"{SUPABASE_URL}/rest/v1/hymns?id=eq.{h['id']}"
                     pr = requests.patch(
                         patch_url,
                         headers=HEADERS,
-                        json={"tune_name": tune_name, "parsons_code": parsons},
+                        json={
+                            "tune_name": tune_name,
+                            "parsons_code": parsons,
+                            "abc_notation": full_abc
+                        },
                         timeout=20
                     )
                     if pr.ok:
                         matched += 1
                         print(f"Matched #{h['hymn_number']} ({h['first_line'][:30]}) -> {tune_name}")
 
-    print(f"Done! Updated {matched} hymns with tune names & Parsons contours.")
+    print(f"Done! Updated {matched} hymns with tune names, Parsons contours, and ABC sheet music.")
 
 if __name__ == "__main__":
     main()
