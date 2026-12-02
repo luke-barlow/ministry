@@ -26,13 +26,16 @@ AUTHORS = {
     "wj":  "W. Kelly / W.J."
 }
 
+HOST = "www.mcclean.me.uk"
+BASE_DIR = "mse"
 volume_map = {}
 
 for code, author_name in AUTHORS.items():
-    url = f"https://mcclean.me.uk{code}/{code}.htm"
+    url = f"https://{HOST}/{BASE_DIR}/{code}/{code}.htm"
     print(f"Fetching {url}...")
     resp = requests.get(url, timeout=20)
     if not resp.ok:
+        print(f"Skipped {code}: {resp.status_code}")
         continue
     soup = BeautifulSoup(resp.text, "html.parser")
 
